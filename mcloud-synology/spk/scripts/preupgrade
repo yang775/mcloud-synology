@@ -1,0 +1,6 @@
+#!/bin/sh
+/var/packages/mcloud-sync/target/scripts/start-stop-status stop 2>/dev/null
+# 注意：不要再删 /usr/syno/synoman/webman/3rdparty/mcloud-sync，
+# 那是 DSM 为「主菜单图标」建的软链，删掉会让入口消失。
+
+exit 0

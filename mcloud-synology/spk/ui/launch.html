@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>移动云盘同步</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background:
+      radial-gradient(720px 420px at 12% 0%, rgba(60,120,255,.34), transparent 62%),
+      radial-gradient(620px 420px at 100% 100%, rgba(20,160,255,.20), transparent 60%),
+      linear-gradient(158deg, #071426, #0b2140 46%, #123a6f);
+    color: #eaf1fb;
+    display: grid; place-items: center; padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 470px;
+    background: #fff; color: #16233a;
+    border-radius: 20px; padding: 30px 28px 24px;
+    box-shadow: 0 30px 70px -24px rgba(3, 14, 32, .8), 0 2px 6px rgba(3,14,32,.2);
+    text-align: center;
+  }
+  .logo { width: 56px; height: 56px; border-radius: 16px; display: block; margin: 0 auto 14px; }
+  h1 { margin: 0 0 6px; font-size: 18px; letter-spacing: .2px; }
+  .sub { margin: 0 0 20px; font-size: 13px; color: #6b7a90; }
+  .spin {
+    width: 18px; height: 18px; margin: 0 auto 12px; border-radius: 50%;
+    border: 2.5px solid #dce6f6; border-top-color: #2f6bff; animation: sp .8s linear infinite;
+  }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .target {
+    display: block; margin: 0 0 16px; padding: 11px 14px;
+    background: #f3f7fe; border: 1px solid #e2ecfb; border-radius: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px; color: #1c4f8a; word-break: break-all;
+  }
+  .btn {
+    display: inline-block; width: 100%; padding: 12px 18px;
+    background: linear-gradient(135deg, #3f7dff, #2557e0); color: #fff;
+    border: 0; border-radius: 12px; font-size: 14.5px; font-weight: 600;
+    text-decoration: none; cursor: pointer;
+    box-shadow: 0 12px 24px -12px rgba(37, 87, 224, .9);
+  }
+  .btn:hover { filter: brightness(1.05); }
+  .alt { margin-top: 10px; font-size: 12.5px; color: #6b7a90; }
+  .alt a { color: #2f6bff; text-decoration: none; }
+  .tips {
+    margin: 18px 0 0; padding: 12px 14px; text-align: left;
+    background: #fbfcfe; border: 1px solid #eef2f8; border-radius: 12px;
+    font-size: 12px; line-height: 1.8; color: #7b8a9e;
+  }
+  .tips b { color: #46566c; font-weight: 600; }
+  .warn {
+    margin: 16px 0 0; padding: 12px 14px; text-align: left; display: none;
+    background: #fff7f5; border: 1px solid #ffd9d1; border-radius: 12px;
+    font-size: 12px; line-height: 1.85; color: #8a4a3c;
+  }
+  .warn b { color: #b3261e; }
+  .warn.show { display: block; }
+  .warn code, .tips code {
+    background: rgba(47,111,228,.08); padding: 1px 5px; border-radius: 5px; color: #1c4f8a;
+  }
+</style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="logo.svg" alt="">
+    <h1>移动云盘同步</h1>
+    <p class="sub" id="sub">正在探测面板端口…</p>
+    <div class="spin" id="spin"></div>
+    <code class="target" id="target">http://NAS:8199/</code>
+    <a class="btn" id="go" href="#" target="_top">立即打开</a>
+    <div class="alt">打不开？<a id="alt" href="#" target="_top">换另一个协议试试</a></div>
+
+    <div class="warn" id="warn">
+      <b>面板没连上。</b>套件界面跑在自己的端口上（默认 <code>8199</code>），主菜单图标只是把你送过去。<br>
+      1. 先去 <b>套件中心 → 已安装</b> 确认「移动云盘同步」是「运行中」；<br>
+      2. 如果你是通过域名 / 反向代理访问 DSM，需要在路由器或反代上把 <code>8199</code> 也放行到这个域名，否则只有内网能打开；<br>
+      3. 也可以直接用 <code>http://NAS内网IP:8199</code> 验证面板本身是否正常。
+    </div>
+
+    <div class="tips">
+      <b>说明</b>：面板和 DSM 是两个独立服务，所以会跳出 DSM 打开它。<br>
+      <b>账号</b>：和 DSM 无关，是套件自己的一套用户名密码，首次打开时设置，WebDAV 挂载也用这套。<br>
+      <b>端口</b>：默认 8199，如果改过监听端口，这里也要相应修改。
+    </div>
+  </div>
+<script>
+  // DSM 主菜单进来的是本页（/webman/3rdparty/mcloud-sync/launch.html），
+  // 真正的面板在 http(s)://<当前主机>:8199。先探 https 通不通，再决定跳哪个协议。
+  (function () {
+    var host = location.hostname || 'NAS';
+    var port = 8199;
+    var httpURL = 'http://' + host + ':' + port + '/';
+    var httpsURL = 'https://' + host + ':' + port + '/';
+
+    var target = document.getElementById('target');
+    var go = document.getElementById('go');
+    var alt = document.getElementById('alt');
+    var sub = document.getElementById('sub');
+    var warn = document.getElementById('warn');
+    var jumped = false;
+
+    function show(u) {
+      target.textContent = u;
+      go.href = u;
+      var other = u.slice(4, 5) === 's' ? httpURL : httpsURL;
+      alt.href = other;
+      alt.textContent = u.slice(4, 5) === 's' ? '改用 HTTP 试试' : '改用 HTTPS 试试';
+    }
+
+    function jump(u) {
+      jumped = true;
+      show(u);
+      sub.textContent = '正在打开套件面板…';
+      // DSM 可能把本页塞进弹窗 iframe：整页跳，避免 https 下被判成混合内容
+      if (window.top !== window.self) {
+        try { window.top.location.replace(u); return; } catch (e) { /* 跨域受限就退回框内跳 */ }
+      }
+      location.replace(u);
+    }
+
+    // 探 HTTPS：只要端口在说 TLS，no-cors 的 fetch 就会 resolve（证书错也算通）；端口是纯 HTTP 则直接抛错。
+    function probeHTTPS() {
+      if (!window.fetch || !window.AbortController) { return Promise.resolve(false); }
+      var ctl = new AbortController();
+      var timer = setTimeout(function () { ctl.abort(); }, 1500);
+      return fetch(httpsURL, { mode: 'no-cors', cache: 'no-store', signal: ctl.signal })
+        .then(function () { clearTimeout(timer); return true; })
+        .catch(function () { clearTimeout(timer); return false; });
+    }
+
+    show(httpURL);
+    probeHTTPS().then(function (okTLS) {
+      var u = okTLS ? httpsURL : httpURL;
+      sub.textContent = okTLS ? '检测到 HTTPS 面板，准备跳转…' : '准备跳转到面板端口…';
+      setTimeout(function () { jump(u); }, 500);
+    });
+
+    // 3.5 秒后还停在本页：说明跳过去了但打不开（端口没通 / 被拦），把排查提示亮出来
+    setTimeout(function () {
+      if (!jumped) { return; }
+      document.getElementById('spin').style.display = 'none';
+      sub.textContent = '如果一直停在这一页，说明面板端口没连上：';
+      warn.classList.add('show');
+    }, 3500);
+  })();
+</script>
+</body>
+</html>

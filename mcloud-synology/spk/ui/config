@@ -1,0 +1,12 @@
+{
+  ".url": {
+    "com.mcloud.sync": {
+      "type": "url",
+      "icon": "images/icon_{0}.png",
+      "title": "移动云盘同步",
+      "desc": "中国移动云盘与 NAS 本地目录双向同步",
+      "url": "/webman/3rdparty/mcloud-sync/launch.html",
+      "allUsers": true
+    }
+  }
+}

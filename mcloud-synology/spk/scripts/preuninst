@@ -1,0 +1,6 @@
+#!/bin/sh
+/var/packages/mcloud-sync/target/scripts/start-stop-status stop 2>/dev/null
+# 清掉历史版本残留的 DSM Web 注册，避免影响 DSM 界面
+rm -f /usr/syno/synoman/webman/3rdparty/mcloud-sync 2>/dev/null || true
+
+exit 0

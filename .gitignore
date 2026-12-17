@@ -1,0 +1,20 @@
+# 构建产物
+mcloud-synology/dist/
+mcloud-synology/.stage/
+*.spk
+
+# 运行时数据与凭据（绝不提交）
+config.json
+state-*.json
+*.log
+*.key
+*.pem
+*.p12
+.env
+.env.*
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

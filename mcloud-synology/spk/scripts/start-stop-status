@@ -1,0 +1,117 @@
+#!/bin/sh
+# DSM 7 套件生命周期脚本。套件声明 run-as=package，正常情况本脚本已以套件用户执行；
+# 若被以 root 调用，则主动降权，避免在 var 目录里留下 root 属主的文件。
+PKG_NAME="mcloud-sync"
+PKG_DIR="/var/packages/${PKG_NAME}/target"
+VAR_DIR="/var/packages/${PKG_NAME}/var"
+BIN="${PKG_DIR}/bin/mcloud-syncd"
+CONF="${VAR_DIR}/config.json"
+PIDFILE="${VAR_DIR}/mcloud-syncd.pid"
+# 数据目录：装的时候可选，默认 /volume1/web_packages/mcloud-sync
+DATADIR="$(sed -n 's/.*"dataDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONF" 2>/dev/null | head -1)"
+[ -z "$DATADIR" ] && DATADIR="/volume1/web_packages/mcloud-sync"
+
+# 数据目录可能是安装脚本没建好（父目录在 /volume1 下、套件用户建不动）。
+# 这里先试着自己建，建不了就退回 var 目录 —— 绝不能因为目录问题把服务拖死。
+writable_dir() {
+    mkdir -p "$1" 2>/dev/null || return 1
+    [ -w "$1" ] || return 1
+    probe="$1/.write-test.$$"
+    ( : > "$probe" ) 2>/dev/null || return 1
+    rm -f "$probe" 2>/dev/null
+    return 0
+}
+
+# 把身份与目录权限打到 console.log，下次起不来能直接看出是权限还是路径问题
+diag() {
+    echo "[diag] user=$(id -un 2>/dev/null) uid=$(id -u) datadir=$DATADIR"
+    echo "[diag] $(ls -ld "$DATADIR" 2>&1 | head -1)"
+    echo "[diag] $(ls -ld "$(dirname "$DATADIR")" 2>&1 | head -1)"
+}
+
+if ! writable_dir "$DATADIR/state" || ! writable_dir "$DATADIR/logs"; then
+    diag
+    echo "数据目录 $DATADIR 不可写：上面两行是当前身份与目录权限。已临时回退到 $VAR_DIR。"
+    echo "解决办法：在 DSM 控制面板-共享文件夹里给套件用户读写权限，或让 root 执行"
+    echo "  mkdir -p $DATADIR && chown -R $(id -un) $DATADIR"
+    DATADIR="$VAR_DIR"
+fi
+
+STATE="${DATADIR}/state"
+LOGS="${DATADIR}/logs"
+[ -d "$LOGS" ] || LOGS="$DATADIR"
+OUT="${LOGS}/console.log"
+
+pkg_owner() {
+    stat -c '%U' "$VAR_DIR" 2>/dev/null || echo ""
+}
+
+is_running() {
+    [ -f "$PIDFILE" ] || return 1
+    pid="$(cat "$PIDFILE" 2>/dev/null)"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    grep -q "mcloud-syncd" "/proc/$pid/cmdline" 2>/dev/null || return 1
+    return 0
+}
+
+spawn() {
+    nohup "$BIN" -config "$CONF" -state "$STATE" -data-dir "$DATADIR" >> "$OUT" 2>&1 &
+    echo $! > "$PIDFILE"
+}
+
+case "$1" in
+start)
+    if is_running; then
+        echo "mcloud-sync already running"
+        exit 0
+    fi
+    mkdir -p "$VAR_DIR/state" "$STATE" "$LOGS" "$DATADIR/tmp" 2>/dev/null
+    [ -d "$STATE" ] || { STATE="$VAR_DIR/state"; mkdir -p "$STATE" 2>/dev/null; }
+    [ -f "$CONF" ] || cp "${PKG_DIR}/etc/config.example.json" "$CONF" 2>/dev/null
+    chmod 600 "$CONF" 2>/dev/null
+
+    OWNER="$(pkg_owner)"
+    echo "start mcloud-sync (script uid=$(id -u), var owner=${OWNER:-unknown})"
+    if [ "$(id -u)" = "0" ] && [ -n "$OWNER" ] && [ "$OWNER" != "root" ]; then
+        su -s /bin/sh "$OWNER" -c "nohup '$BIN' -config '$CONF' -state '$STATE' -data-dir '$DATADIR' >> '$OUT' 2>&1 & echo \$! > '$PIDFILE'"
+    else
+        spawn
+    fi
+    sleep 1
+    if is_running; then exit 0; fi
+    echo "failed to start, see $OUT"
+    exit 1
+    ;;
+stop)
+    if ! is_running; then
+        rm -f "$PIDFILE"
+        exit 0
+    fi
+    pid="$(cat "$PIDFILE")"
+    echo "stopping mcloud-sync (pid $pid) ..."
+    kill "$pid" 2>/dev/null
+    i=0
+    while [ $i -lt 20 ]; do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+        i=$((i+1))
+    done
+    kill -9 "$pid" 2>/dev/null
+    rm -f "$PIDFILE"
+    exit 0
+    ;;
+status)
+    if is_running; then exit 0; fi
+    exit 1
+    ;;
+restart)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+*)
+    echo "usage: $0 {start|stop|status|restart}"
+    exit 1
+    ;;
+esac

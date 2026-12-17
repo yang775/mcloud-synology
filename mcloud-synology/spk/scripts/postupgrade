@@ -1,0 +1,55 @@
+#!/bin/sh
+# 升级：老版本没有数据目录概念，这里补建默认目录并把路径写进配置；
+# 已经设置过就保持原样，不搬动任何已有文件。
+# 注意：这一步的每一次失败都不允许中断升级，否则套件会装不上/起不来。
+PKG_NAME="mcloud-sync"
+VAR_DIR="/var/packages/${PKG_NAME}/var"
+CONF="${VAR_DIR}/config.json"
+DEFAULT_DATADIR="/volume1/web_packages/mcloud-sync"
+
+LOG="${VAR_DIR}/install.log"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [upgrade uid=$(id -u)] $*" >> "$LOG" 2>/dev/null; }
+
+PKG_USER="$(stat -c '%U' "$VAR_DIR" 2>/dev/null)"
+PKG_GROUP="$(stat -c '%G' "$VAR_DIR" 2>/dev/null)"
+[ -z "$PKG_USER" ] && PKG_USER="$(id -un)"
+[ -z "$PKG_GROUP" ] && PKG_GROUP="$(id -gn)"
+
+DATADIR="$(sed -n 's/.*"dataDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONF" 2>/dev/null | head -1)"
+[ -z "$DATADIR" ] && DATADIR="$DEFAULT_DATADIR"
+
+if [ ! -d "$(dirname "$DATADIR")" ] && [ "$DATADIR" = "$DEFAULT_DATADIR" ]; then
+    for v in /volume1 /volume2 /volume3 /volume4 /volume5 /volume6 /volume7 /volume8; do
+        [ -d "$v" ] || continue
+        DATADIR="$v/web_packages/mcloud-sync"
+        break
+    done
+fi
+
+case "$DATADIR" in
+    /volume*) : ;;
+    *) DATADIR="$DEFAULT_DATADIR" ;;
+esac
+
+if mkdir -p "$DATADIR/state" "$DATADIR/logs" "$DATADIR/tmp" "$DATADIR/tls" 2>>"$LOG"; then
+    log "数据目录就绪：$DATADIR"
+else
+    log "建数据目录失败：$DATADIR（运行时临时回退到 $VAR_DIR）"
+fi
+chown -R "${PKG_USER}:${PKG_GROUP}" "$DATADIR" 2>/dev/null
+chmod 2775 "$DATADIR" "$DATADIR/state" "$DATADIR/logs" 2>/dev/null
+
+if grep -q '"dataDir"' "$CONF" 2>/dev/null; then
+    sed -i "s#\"dataDir\": *\"[^\"]*\"#\"dataDir\": \"${DATADIR}\"#" "$CONF" 2>/dev/null
+else
+    sed -i "s#^{#{\n  \"dataDir\": \"${DATADIR}\",#" "$CONF" 2>/dev/null
+fi
+# 老配置里没有访问账号字段，补一个默认用户名（密码留空 = 首次打开时设置）
+if [ -f "$CONF" ] && ! grep -q '"authUser"' "$CONF" 2>/dev/null; then
+    sed -i "s#^{#{\n  \"authUser\": \"admin\",#" "$CONF" 2>/dev/null
+fi
+chmod 600 "$CONF" 2>/dev/null
+log "升级完成，dataDir=$DATADIR"
+
+echo "mcloud-sync upgraded; data dir = ${DATADIR}"
+exit 0

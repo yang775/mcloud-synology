@@ -1,0 +1,122 @@
+#!/bin/sh
+# 安装脚本以 root 执行：只做「建目录、交给套件用户」这类 root 才能做的事。
+# 运行期（start-stop-status）一律以套件专用用户身份，无 root 权限。
+PKG_NAME="mcloud-sync"
+PKG_DIR="/var/packages/${PKG_NAME}/target"
+VAR_DIR="/var/packages/${PKG_NAME}/var"
+CONF="${VAR_DIR}/config.json"
+
+DEFAULT_DATADIR="/volume1/web_packages/mcloud-sync"
+
+mkdir -p "$VAR_DIR/state"
+chmod +x "${PKG_DIR}/bin/mcloud-syncd" 2>/dev/null
+
+if [ ! -f "$CONF" ]; then
+    cp "${PKG_DIR}/etc/config.example.json" "$CONF"
+fi
+chmod 600 "$CONF" 2>/dev/null
+
+# DSM 会为套件创建专用用户，var 目录的属主就是运行身份；以此为准做归属修正。
+PKG_USER="$(stat -c '%U' "$VAR_DIR" 2>/dev/null)"
+PKG_GROUP="$(stat -c '%G' "$VAR_DIR" 2>/dev/null)"
+[ -z "$PKG_USER" ] && PKG_USER="$(id -un)"
+[ -z "$PKG_GROUP" ] && PKG_GROUP="$(id -gn)"
+
+# ---------- 数据目录 ----------
+# 套件本体（二进制）由 DSM 固定放在 @appstore 下，包内无法改；
+# 但状态库、日志、证书、WebDAV 临时文件都跟着这里走，安装时可自定义。
+LOG="${VAR_DIR}/install.log"
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') [uid=$(id -u)] $*" >> "$LOG" 2>/dev/null; }
+
+# 向导里的变量在没填/没这一项时是空的，先给默认值，避免 set -u 或旧版 shell 报错
+wizard_datadir="${wizard_datadir:-}"
+wizard_localdir="${wizard_localdir:-}"
+wizard_interval="${wizard_interval:-}"
+wizard_account="${wizard_account:-}"
+
+DATADIR="$(sed -n 's/.*"dataDir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$CONF" 2>/dev/null | head -1)"
+[ -n "$wizard_datadir" ] && DATADIR="$wizard_datadir"
+[ -z "$DATADIR" ] && DATADIR="$DEFAULT_DATADIR"
+
+# 默认卷不存在时（多卷机器可能只有 volume2）换一个存在的卷
+if [ ! -d "$(dirname "$DATADIR")" ] && [ "$DATADIR" = "$DEFAULT_DATADIR" ]; then
+    for v in /volume1 /volume2 /volume3 /volume4 /volume5 /volume6 /volume7 /volume8; do
+        [ -d "$v" ] || continue
+        DATADIR="$v/web_packages/mcloud-sync"
+        break
+    done
+fi
+
+case "$DATADIR" in
+    /volume*) : ;;
+    *)
+        log "数据目录不在 /volume 下，回退默认值：$DATADIR"
+        DATADIR="$DEFAULT_DATADIR"
+        ;;
+esac
+
+if mkdir -p "$DATADIR/state" "$DATADIR/logs" "$DATADIR/tmp" "$DATADIR/tls" 2>>"$LOG"; then
+    log "数据目录就绪：$DATADIR"
+else
+    log "建数据目录失败：$DATADIR（运行时会临时回退到 $VAR_DIR，可在 DSM 里先建好共享文件夹再重启套件）"
+fi
+chown -R "${PKG_USER}:${PKG_GROUP}" "$DATADIR" 2>/dev/null
+chmod 2775 "$DATADIR" "$DATADIR/state" "$DATADIR/logs" 2>/dev/null
+
+# 把选定的目录写回配置（示例配置里一定有这个字段，sed 替换即可，不依赖 python3）
+if grep -q '"dataDir"' "$CONF" 2>/dev/null; then
+    sed -i "s#\"dataDir\": *\"[^\"]*\"#\"dataDir\": \"${DATADIR}\"#" "$CONF" 2>/dev/null
+else
+    sed -i "s#^{#{\n  \"dataDir\": \"${DATADIR}\",#" "$CONF" 2>/dev/null
+fi
+chmod 600 "$CONF" 2>/dev/null
+log "配置已写入 dataDir=$DATADIR"
+
+chown -R "${PKG_USER}:${PKG_GROUP}" "$VAR_DIR" 2>/dev/null
+
+# 安装向导里填的同步目录：建好并授权给套件用户，省得装完还要手动改权限。
+if [ -n "$wizard_localdir" ]; then
+    if mkdir -p "$wizard_localdir" 2>/dev/null; then
+        chown -R "${PKG_USER}:${PKG_GROUP}" "$wizard_localdir" 2>/dev/null
+        chmod 2775 "$wizard_localdir" 2>/dev/null
+        sed -i "s#\"baseDir\": *\"\"#\"baseDir\": \"${wizard_localdir}\"#" "$CONF" 2>/dev/null
+    fi
+fi
+
+# 默认间隔
+if [ -n "$wizard_interval" ]; then
+    case "$wizard_interval" in
+        ''|*[!0-9]*) : ;;
+        *)
+            if [ "$wizard_interval" -ge 300 ]; then
+                sed -i "s/\"interval\": *300/\"interval\": ${wizard_interval}/" "$CONF"
+            fi
+            ;;
+    esac
+fi
+
+if [ -n "$wizard_account" ]; then
+    sed -i "s/\"account\": *\"\"/\"account\": \"${wizard_account}\"/" "$CONF"
+fi
+
+# 1.3.0 曾塞过 nginx 片段（会污染 DSM 自身 Web 层），这里继续清掉；
+# 但 3rdparty 软链是 DSM 自己为主菜单图标建的，不能删，删了主菜单就没有入口了。
+rm -f "${VAR_DIR}/../conf/nginx.conf" 2>/dev/null || true
+if [ -x /usr/syno/bin/synosystemctl ]; then
+    /usr/syno/bin/synosystemctl reload nginx >/dev/null 2>&1 || true
+fi
+
+# 主菜单入口：DSM 正常情况下会自己把 target/ui 软链到 webman/3rdparty；
+# 覆盖升级时偶尔不重建，这里补一手，纯静态文件，建错也不影响 DSM 本体。
+UI_DIR="/var/packages/mcloud-sync/target/ui"
+WEB_LINK="/usr/syno/synoman/webman/3rdparty/mcloud-sync"
+if [ -d "$UI_DIR" ]; then
+    chmod -R a+rX "$UI_DIR" 2>/dev/null || true
+    if [ ! -e "$WEB_LINK" ]; then
+        mkdir -p "$(dirname "$WEB_LINK")" 2>/dev/null || true
+        ln -sfn "$UI_DIR" "$WEB_LINK" 2>/dev/null || true
+    fi
+fi
+
+echo "mcloud-sync installed; runtime user = ${PKG_USER}, data dir = ${DATADIR}"
+exit 0

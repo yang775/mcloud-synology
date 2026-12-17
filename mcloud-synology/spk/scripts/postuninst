@@ -1,0 +1,4 @@
+#!/bin/sh
+# 保留 /var/packages/mcloud-sync/var 里的配置与状态，便于重装后继续同步
+echo "mcloud-sync uninstalled, config kept in /var/packages/mcloud-sync/var"
+exit 0

@@ -1,0 +1,22 @@
+[
+  {
+    "step_title": "安装移动云盘同步",
+    "items": [
+      {
+        "type": "singleselect",
+        "desc": "套件以专用用户运行（非 root），安装后通过「主菜单 → 移动云盘同步」或套件中心的「打开」进入配置页面（默认端口 8199）。同步目录、同步间隔、账号密码都在页面里设置，这里不用填。",
+        "subitems": [
+          {
+            "key": "wizard_datadir",
+            "desc": "数据目录（可选，存放状态库、日志和证书；留空用默认值）",
+            "defaultValue": "/volume1/web_packages/mcloud-sync",
+            "validator": {
+              "allowBlank": true,
+              "maxLength": 200
+            }
+          }
+        ]
+      }
+    ]
+  }
+]
